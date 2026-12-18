@@ -5,16 +5,16 @@ import pandas as pd
 import streamlit as st
 
 # Required so joblib can unpickle your custom transformer cleanly
-import sys
-import custom_transformer # noqa: F401
-
-sys.modules["__main__"].Topskills = custom_transformer.Topskills
+import custom_transformer  # noqa: F401
 
 st.set_page_config(
     page_title="Data Role & Salary Matcher",
     page_icon="📊",
     layout="wide",
 )
+
+LOW_SAMPLE_THRESHOLD = 30
+
 
 # 1. Load model bundle once and cache it across user sessions
 @st.cache_resource
@@ -31,6 +31,12 @@ region_map = bundle["region_map"]
 pooled_countries = bundle["pooled_countries"]
 ui_skills = bundle["ui_skills"]
 
+
+def fmt_salary(x):
+    """Format a salary compactly (e.g. 149321 -> $149k) so it fits narrow columns."""
+    return f"${x / 1000:,.0f}k"
+
+
 # Helper function to look up empirical fallback range + sample size
 def get_empirical_fallback(country, role, is_senior):
     # Level 1: Exact Country + Role + Seniority
@@ -42,7 +48,13 @@ def get_empirical_fallback(country, role, is_senior):
     ]
     if not m1.empty:
         row = m1.iloc[0]
-        return row["p25"], row["p50"], row["p75"], int(row["n"]), f"{country} ({'Senior' if is_senior else 'Standard'} {role})"
+        return (
+            row["p25"],
+            row["p50"],
+            row["p75"],
+            int(row["n"]),
+            f"{country} ({'Senior' if is_senior else 'Standard'} {role})",
+        )
 
     # Level 2: Country + Role (all levels combined)
     df2 = fallback_tables["country_role"]
@@ -134,6 +146,10 @@ with col1:
         st.markdown(f"**#{rank} — {role_name}** (`{score:.0%}` relative match score)")
         st.progress(min(max(score, 0.0), 1.0))
 
+    # Explain why the top-3 scores don't add up to 100%
+    remainder = max(0.0, 1 - float(proba[top3_indices].sum()))
+    st.caption(f"The remaining {remainder:.0%} is spread across the other {len(classes) - 3} role families.")
+
     with st.expander("Why are multiple roles shown?"):
         st.write(
             "Core tools like **SQL, Python, Excel, and Tableau** appear across Data Analyst, Business Analyst, "
@@ -175,28 +191,41 @@ with col2:
         low_est, mid_est, high_est = sorted([p25, p50, p75])
 
         m1, m2, m3 = st.columns(3)
-        m1.metric("25th Percentile (Low)", f"${low_est:,.0f}")
-        m2.metric("Median Estimate", f"${mid_est:,.0f}")
-        m3.metric("75th Percentile (High)", f"${high_est:,.0f}")
+        m1.metric("Low (25th)", fmt_salary(low_est))
+        m2.metric("Median", fmt_salary(mid_est))
+        m3.metric("High (75th)", fmt_salary(high_est))
 
         if fallback_result:
             _, _, _, sample_n, basis_label = fallback_result
+
+            if sample_n < LOW_SAMPLE_THRESHOLD:
+                st.warning(
+                    f"Only {sample_n} postings match this exact profile, so treat this band as rough."
+                )
+
             st.caption(
-                f"Model estimate tailored to **{selected_country}** ({seniority_label}, "
-                f"{'Remote' if is_remote else 'On-site/Hybrid'}) • Reference sample: **{basis_label}** (`n = {sample_n:,}` postings)."
+                f"Model estimate for **{selected_country}** ({seniority_label}, "
+                f"{'Remote' if is_remote else 'On-site/Hybrid'}). "
+                f"Raw comparison group: **{basis_label}**, `n = {sample_n:,}` postings. "
+                "Salaries are advertised USD figures."
             )
     else:
         st.warning(
-            f"**Insufficient local salary data for {selected_country}:** Fewer than 30 postings in this dataset "
-            "reported annual USD salaries for this market, so the ML regressor will not extrapolate local pay."
+            f"**Insufficient local salary data for {selected_country}:** Fewer than {LOW_SAMPLE_THRESHOLD} postings "
+            "in this dataset reported annual USD salaries for this market, so the ML regressor will not "
+            "extrapolate local pay."
         )
         if fallback_result:
             fb_p25, fb_p50, fb_p75, fb_n, fb_label = fallback_result
             st.markdown(f"**Showing broader market benchmark ({fb_label}, `n = {fb_n:,}` postings):**")
+
+            if fb_n < LOW_SAMPLE_THRESHOLD:
+                st.warning(f"Only {fb_n} postings in this benchmark, so treat it as rough.")
+
             m1, m2, m3 = st.columns(3)
-            m1.metric("25th Percentile", f"${fb_p25:,.0f}")
-            m2.metric("Median Benchmark", f"${fb_p50:,.0f}")
-            m3.metric("75th Percentile", f"${fb_p75:,.0f}")
+            m1.metric("Low (25th)", fmt_salary(fb_p25))
+            m2.metric("Median", fmt_salary(fb_p50))
+            m3.metric("High (75th)", fmt_salary(fb_p75))
 
 st.divider()
 st.caption(
