@@ -5,7 +5,10 @@ import pandas as pd
 import streamlit as st
 
 # Required so joblib can unpickle your custom transformer cleanly
+import sys
 import custom_transformer # noqa: F401
+
+sys.modules["__main__"].Topskills = custom_transformer.Topskills
 
 st.set_page_config(
     page_title="Data Role & Salary Matcher",
