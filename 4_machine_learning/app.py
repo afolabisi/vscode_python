@@ -4,8 +4,14 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-# Required so joblib can unpickle your custom transformer cleanly
-import custom_transformer  # noqa: F401
+import sys
+import custom_transformer
+
+@st.cache_resource
+def load_bundle():
+    sys.modules["__main__"].Topskills = custom_transformer.Topskills
+    bundle_path = pathlib.Path(__file__).parent / "job_market_matcher_v1.joblib"
+    return joblib.load(bundle_path)
 
 st.set_page_config(
     page_title="Data Role & Salary Matcher",
